@@ -25,13 +25,13 @@ if not errorlevel 1 if defined WB_RUNNING (
     exit /b 0
 )
 if not errorlevel 1 (
-    echo [ERROR] 端口 %WB_CDP_PORT% 上有 workbench，但本机没有 WorkBuddy 进程
+    echo [ERROR] 端口 %WB_CDP_PORT% 上有 WorkBuddy 窗口，但本机没有 WorkBuddy 进程
     echo         为防止连接其他应用，本脚本拒绝继续
     exit /b 3
 )
 
 if defined WB_RUNNING (
-    echo [ERROR] WorkBuddy 已在运行，但端口 %WB_CDP_PORT% 没有可用的 workbench
+    echo [ERROR] WorkBuddy 已在运行，但端口 %WB_CDP_PORT% 没有可用的 WorkBuddy 窗口
     echo         请先保存工作并从系统托盘手动退出 WorkBuddy，再重新运行本脚本
     echo         本脚本不会结束或重启 WorkBuddy
     exit /b 2
@@ -73,7 +73,7 @@ for /L %%I in (1,1,60) do (
     if not errorlevel 1 goto :ready
 )
 
-echo [ERROR] WorkBuddy 已启动，但 60 秒内未发现 workbench 调试目标
+echo [ERROR] WorkBuddy 已启动，但 60 秒内未发现 WorkBuddy 窗口调试目标
 echo         请确认 WorkBuddy 已登录，并检查端口是否与 CDP_URL 一致
 exit /b 5
 
@@ -83,5 +83,5 @@ echo      下一步: python extract_token.py --port %WB_CDP_PORT% --save
 exit /b 0
 
 :check_cdp
-powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop'; $targets=Invoke-RestMethod -Uri 'http://127.0.0.1:%WB_CDP_PORT%/json' -TimeoutSec 2; $hasTarget=@($targets ^| Where-Object { $_.type -eq 'page' -and $_.url -match 'workbench' -and $_.webSocketDebuggerUrl }).Count -gt 0; $owned=$false; foreach($listener in @(Get-NetTCPConnection -State Listen -LocalPort %WB_CDP_PORT% -ErrorAction Stop)){ try { $process=Get-Process -Id $listener.OwningProcess -ErrorAction Stop; if($process.ProcessName -like 'WorkBuddy*'){ $owned=$true; break } } catch {} }; if($hasTarget -and $owned){ exit 0 }; exit 1" >nul 2>&1
+powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop'; function Test-WorkBuddyTarget($target) { if($target.type -ne 'page' -or !$target.webSocketDebuggerUrl){return $false}; if($target.url -match 'workbench'){return $true}; $uriInput=([string]$target.url -split '[?#]',2)[0]; $url=$null; if(-not [Uri]::TryCreate($uriInput,[UriKind]::Absolute,[ref]$url) -or $url.Scheme -ne 'file' -or $url.Host){return $false}; $p=[Uri]::UnescapeDataString($url.AbsolutePath).Replace('\','/'); return $p -match '/WorkBuddy/' -and $p -match '/resources/app\.asar/renderer/index\.html$' }; $targets=Invoke-RestMethod -Uri 'http://127.0.0.1:%WB_CDP_PORT%/json' -TimeoutSec 2; $hasTarget=@($targets ^| Where-Object { Test-WorkBuddyTarget $_ }).Count -gt 0; $owned=$false; foreach($listener in @(Get-NetTCPConnection -State Listen -LocalPort %WB_CDP_PORT% -ErrorAction Stop)){ try { $process=Get-Process -Id $listener.OwningProcess -ErrorAction Stop; if($process.ProcessName -like 'WorkBuddy*'){ $owned=$true; break } } catch {} }; if($hasTarget -and $owned){ exit 0 }; exit 1" >nul 2>&1
 exit /b %errorlevel%

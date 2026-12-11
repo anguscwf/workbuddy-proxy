@@ -75,7 +75,11 @@ TOKEN_WARNING_LOG_INTERVAL_SECONDS = int(
 )
 TOKEN_RETRY_INTERVAL_SECONDS = int(os.getenv("TOKEN_RETRY_INTERVAL_SECONDS", "10"))
 ALERT_FAILURE_THRESHOLD = int(os.getenv("ALERT_FAILURE_THRESHOLD", "3"))
-TOKEN_REFRESH_MARGIN_SECONDS = 300
+# Refresh well before expiry instead of in a 5-minute window: an automatic
+# WorkBuddy upgrade can drop the CDP debug port at exactly the wrong moment,
+# after which a missed refresh never recovers. 3 days gives the daily guard
+# and the user plenty of chances to notice and self-heal.
+TOKEN_REFRESH_MARGIN_SECONDS = int(os.getenv("TOKEN_REFRESH_MARGIN_SECONDS", str(3 * 86400)))
 # 9999-12-31 23:59:59 UTC.  Values beyond this are not useful JWT
 # NumericDates and are not portable across platform time implementations.
 TOKEN_EXP_MAX_SECONDS = 253_402_300_799
@@ -263,25 +267,34 @@ def _is_workbuddy_running() -> bool | None:
     """Best-effort local process check used only to classify a CDP failure."""
     try:
         if sys.platform == "win32":
-            completed = subprocess.run(
-                [
-                    "tasklist",
-                    "/FI",
-                    "IMAGENAME eq WorkBuddy.exe",
-                    "/FO",
-                    "CSV",
-                    "/NH",
-                ],
-                capture_output=True,
-                text=True,
-                errors="ignore",
-                timeout=3,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                check=False,
-            )
-            if completed.returncode != 0:
-                return None
-            return "workbuddy.exe" in completed.stdout.lower()
+            # WorkBuddy 5.13+ ships WorkBuddy-app.exe; older builds used
+            # WorkBuddy.exe. Check both, otherwise a missing debug port on a
+            # running upgraded client is misreported as "WorkBuddy offline".
+            images = ("WorkBuddy.exe", "WorkBuddy-app.exe")
+            probed = False
+            for image in images:
+                completed = subprocess.run(
+                    [
+                        "tasklist",
+                        "/FI",
+                        "IMAGENAME eq " + image,
+                        "/FO",
+                        "CSV",
+                        "/NH",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    errors="ignore",
+                    timeout=3,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    check=False,
+                )
+                if completed.returncode != 0:
+                    continue
+                probed = True
+                if image.lower() in completed.stdout.lower():
+                    return True
+            return False if probed else None
 
         completed = subprocess.run(
             ["pgrep", "-f", "WorkBuddy"],
@@ -1526,6 +1539,10 @@ MODELS = [
     {"id": "glm-5v-turbo", "name": "GLM-5v-Turbo"},
     {"id": "glm-5v-turbo-ioa", "name": "GLM-5v-Turbo-IOA"},
     # Hunyuan
+    # NOTE: hy4-flash is an upstream alias that resolves to hy4-flash-ioa server-side.
+    # Passing hy4-flash-ioa directly returns 11102 "service info not found", so keep
+    # this ID unmapped (do NOT add it to CURSOR_TO_WB_MAP).
+    {"id": "hy4-flash", "name": "Hy4 flash"},
     {"id": "hy4-preview-ioa", "name": "Hy4 preview"},
     {"id": "hunyuan-2.0-instruct", "name": "Hunyuan-2.0-Instruct"},
     {"id": "hunyuan-2.0-instruct-ioa", "name": "Hunyuan-2.0-Instruct-IOA"},
@@ -1727,6 +1744,13 @@ async def chat_completions(request: Request):
     wb_body = {k: v for k, v in body.items() if k != "stream"}
     wb_body["stream"] = True
     wb_body["model"] = model
+
+    # hy4-flash 上游默认开启思考：reasoning 会吃满 max_tokens 使正文为空，
+    # 并拖慢并发导致隧道限流 / 批量熔断。仅在调用方未显式指定思考强度时
+    # 兜底关闭，保留调用方（含云端 B 方案）对思考强度的控制权。
+    if model == "hy4-flash" and "reasoning_effort" not in wb_body:
+        wb_body["reasoning_effort"] = "none"
+        log.info("[Thinking] hy4-flash: injected reasoning_effort=none (fallback)")
 
     access_token = await token_mgr.get_token()
     if not access_token:

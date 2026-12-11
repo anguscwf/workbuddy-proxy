@@ -35,6 +35,15 @@ class TargetTests(unittest.TestCase):
         self.assertTrue(workbuddy_cdp.is_workbuddy_target(target(CURRENT)))
         self.assertTrue(workbuddy_cdp.is_workbuddy_target(target(CURRENT.replace('synthetic', 'Synthetic%20Parent').upper() + '?v=synthetic#loaded')))
 
+    def test_versioned_install_renderer_is_accepted(self):
+        # WorkBuddy 5.13+ installs under versions/<version>/ ; the pre-5.13
+        # fixed "/workbuddy/resources/..." suffix rejected these pages, which
+        # broke token extraction after an automatic client upgrade.
+        versioned = ('file:///C:/Users/synthetic/AppData/Local/Programs/WorkBuddy/'
+                     'versions/5.13.1/resources/app.asar/renderer/index.html?locale=zh-CN')
+        self.assertTrue(workbuddy_cdp.is_workbuddy_target(target(versioned)))
+        self.assertFalse(workbuddy_cdp.is_workbuddy_target(target(versioned.replace('/WorkBuddy/', '/OtherApp/'))))
+
     def test_workbench_query_spoof_is_rejected(self):
         self.assertFalse(workbuddy_cdp.is_workbuddy_target(target('https://example.invalid/?workbench')))
 

@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 from token_storage import atomic_write_json
+from workbuddy_cdp import AUTH_EXPRESSION, select_workbuddy_target
 
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
@@ -38,13 +39,8 @@ async def extract(cdp_port: int = 9222) -> dict | None:
         resp.raise_for_status()
         targets = resp.json()
 
-    ws_url = None
-    for t in targets:
-        url = t.get("url", "")
-        # 兼容 WB 新旧版本页面 URL：旧版含 workbench，新版为 app.asar/renderer/index.html
-        if t.get("type") == "page" and ("workbench" in url or "app.asar/renderer/index.html" in url):
-            ws_url = t.get("webSocketDebuggerUrl")
-            break
+    target = select_workbuddy_target(targets)
+    ws_url = target["webSocketDebuggerUrl"] if target else None
     if not ws_url:
         print("该端口没有 WorkBuddy workbench；可能被其他程序占用")
         return None
@@ -59,32 +55,7 @@ async def extract(cdp_port: int = 9222) -> dict | None:
             "id": 1,
             "method": "Runtime.evaluate",
             "params": {
-                "expression": """
-                    (async () => {
-                        try {
-                            const providers = window.__GENIE_DEFAULT_APP_PROVIDERS__;
-                            if (providers?.auth?.getToken) {
-                                const token = await providers.auth.getToken();
-                                return JSON.stringify({
-                                    accessToken: typeof token === 'string'
-                                        ? token
-                                        : (token?.accessToken || token?.token || ''),
-                                    refreshToken: typeof token === 'object'
-                                        ? (token?.refreshToken || '')
-                                        : ''
-                                });
-                            }
-                            if (window.vscode?.ipcRenderer?.invoke) {
-                                return JSON.stringify(await window.vscode.ipcRenderer.invoke(
-                                    'vscode:genie:auth:getSession'
-                                ));
-                            }
-                            throw new Error('No supported WorkBuddy auth API found');
-                        } catch(e) {
-                            return JSON.stringify({error: e.message});
-                        }
-                    })()
-                """,
+                "expression": AUTH_EXPRESSION,
                 "awaitPromise": True,
                 "returnByValue": True,
             },

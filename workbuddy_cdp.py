@@ -21,7 +21,12 @@ def is_workbuddy_target(target: object) -> bool:
     if not path.startswith("/") or path.startswith("//") or any(part in (".", "..") for part in path.split("/")) or any(ord(c) < 32 or ord(c) == 127 for c in path):
         return False
     if parsed.scheme.lower() == "file" and not parsed.netloc:
-        return path.endswith("/workbuddy/resources/app.asar/renderer/index.html")
+        # WorkBuddy 5.13+ installs into a versioned directory
+        # (.../Programs/WorkBuddy/versions/5.13.1/resources/app.asar/...),
+        # so the old fixed "/workbuddy/resources/..." suffix no longer matches.
+        # Keep the WorkBuddy-directory guard so unrelated Electron apps are
+        # never mistaken for our auth target.
+        return "/workbuddy/" in path and path.endswith("/resources/app.asar/renderer/index.html")
     if parsed.scheme.lower() == "vscode-file" and parsed.netloc.lower() == "vscode-app":
         return any(path.endswith("/workbuddy/resources/app/out/vs/code/" + variant + "/workbench/workbench.html")
                    for variant in ("electron-browser", "electron-sandbox"))
