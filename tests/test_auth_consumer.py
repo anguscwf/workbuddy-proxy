@@ -13,7 +13,9 @@ from tests.test_workbuddy_cdp import auth_result, target, CURRENT
 
 class AuthConsumerTests(unittest.IsolatedAsyncioTestCase):
     async def test_all_normalized_shapes_reach_actual_consumer_and_keep_account(self):
-        token = jwt.encode({'sub': 'synthetic-user', 'exp': int(time.time()) + 7200}, key='', algorithm='none')
+        # The synthetic token must sit outside the 3-day refresh window:
+        # this test checks auth-shape normalization, not near-expiry rejection.
+        token = jwt.encode({'sub': 'synthetic-user', 'exp': int(time.time()) + 30 * 86400}, key='', algorithm='none')
         values = [token, {'token': token}, {'accessToken': token},
                   {'auth': {'token': token, 'refreshToken': 'synthetic-refresh'}, 'account': {'departmentFullName': 'synthetic-dept'}}]
         for value in values:
